@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ghép văn mẫu theo key</title>
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ghép văn mẫu">
+  <style>
+:root{
+  --bg:#f3f4f6; --card:#fff; --text:#1f2430; --muted:#667085;
+  --line:#d8dce4; --accent:#1d4ed8; --warn:#b45309;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#13161b; --card:#1c2027; --text:#e7e9ee; --muted:#9aa3b2; --line:#303642; --accent:#7aa2ff; --warn:#f0a35a}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0}
+h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.sub{color:var(--muted);margin:4px 0 16px;max-width:60ch}
+.hint{color:var(--muted);font-size:13px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+textarea,input[type=text]{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+textarea{resize:vertical;min-height:80px}
+#raw{min-height:260px}
+textarea:focus-visible,input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.opts{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;font-size:14px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 14px;font:inherit;cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#0b1020}}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.row{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.row:first-child{border-top:0;padding-top:0;margin-top:0}
+.row .top{display:flex;gap:8px;margin-bottom:6px}
+.row .top input{width:110px}
+.item{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--bg)}
+.item .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--muted);font-size:13px}
+.item pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.warn{color:var(--warn);font-size:13px;margin:4px 0}
+
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>Ghép văn mẫu theo key</h1>
+      <p class="sub">Dán tin nhắn có các key như 1.A, 2.B. Số liệu sau mỗi key sẽ được điền vào văn mẫu tương ứng.</p>
+    </header>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>Tin nhắn thô</h2>
+        <textarea id="raw" placeholder="1.A 100&#10;200&#10;2.B 300"></textarea>
+        <div class="opts">
+          <label><input type="checkbox" id="optCase"> Phân biệt hoa/thường</label>
+          <label><input type="checkbox" id="optCollapse"> Thu gọn dòng trống</label>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Văn mẫu</h2>
+        <p class="hint">Dùng <code>{{value}}</code> ở chỗ cần điền số liệu.</p>
+        <div id="cfg"></div>
+        <div class="bar">
+          <button class="ghost" id="add">Thêm key</button>
+          <button class="ghost" id="export">Xuất JSON</button>
+          <button class="ghost" id="import">Nhập JSON</button>
+          <input type="file" id="file" accept=".json,application/json" hidden>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h2>Kết quả</h2>
+      <div id="res"></div>
+      <div class="bar"><button id="copyAll">Copy tất cả</button></div>
+    </section>
+  </main>
+  <script>
+/* Lõi xử lý: không phụ thuộc giao diện, có thể dùng lại cho bot/CLI */
+(function (root) {
+  var esc = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); };
+
+  // configs: [{key, template}]  options: {caseSensitive, collapseBlankLines, separator}
+  function processMessage(raw, configs, options) {
+    options = options || {};
+    var sep = options.separator == null ? "\n\n" : options.separator;
+    var text = String(raw || "").replace(/\r\n?/g, "\n");
+    var list = configs
+      .filter(function (c) { return c.key && c.key.trim(); })
+      .sort(function (a, b) { return b.key.length - a.key.length; });
+
+    var empty = { items: [], messages: [], combinedMessage: "", unmatched: "", missingKeys: [] };
+    if (!list.length || !text.trim()) {
+      empty.missingKeys = list.map(function (c) { return c.key; });
+      return empty;
+    }
+
+    var alt = list.map(function (c) { return esc(c.key.trim()); }).join("|");
+    var re = new RegExp("(^|\\s)(" + alt + ")(?![\\p{L}\\p{N}])",
+      "gu" + (options.caseSensitive ? "" : "i"));
+    var same = function (a, b) {
+      return options.caseSensitive ? a === b : a.toLowerCase() === b.toLowerCase();
+    };
+
+    var tokens = [], m;
+    while ((m = re.exec(text))) {
+      var start = m.index + m[1].length;
+      tokens.push({ key: m[2], start: start, end: start + m[2].length });
+    }
+
+    var unmatched = (tokens.length ? text.slice(0, tokens[0].start) : text).trim();
+    var items = tokens.map(function (t, i) {
+      var cfg = list.filter(function (c) { return same(c.key.trim(), t.key); })[0];
+      var v = text.slice(t.end, i + 1 < tokens.length ? tokens[i + 1].start : text.length);
+      v = v.replace(/^[ \t]*[:：\-–][ \t]*/, "").trim();
+      v = v.split("\n").map(function (l) { return l.trimEnd(); }).join("\n");
+      if (options.collapseBlankLines) v = v.replace(/\n{2,}/g, "\n");
+      return {
+        key: cfg.key,
+        value: v,
+        message: cfg.template.replace(/\{\{\s*value\s*\}\}/g, function () { return v; })
+      };
+    });
+
+    var found = items.map(function (i) { return i.key; });
+    return {
+      items: items,
+      messages: items.map(function (i) { return i.message; }),
+      combinedMessage: items.map(function (i) { return i.message; }).join(sep),
+      unmatched: unmatched,
+      missingKeys: list.map(function (c) { return c.key; })
+        .filter(function (k) { return found.indexOf(k) < 0; })
+    };
+  }
+
+  root.processMessage = processMessage;
+  if (typeof module !== "undefined") module.exports = { processMessage: processMessage };
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
+  <script>
+/* Giao diện: nối lõi xử lý với trang web */
+var STORE = "ghep-van-mau-v1";
+var DEFAULTS = {
+  configs: [
+    { key: "1.A", template: "Số liệu abc là:\n{{value}}" },
+    { key: "2.B", template: "Báo cáo 2.B:\n{{value}}" }
+  ],
+  options: { caseSensitive: false, collapseBlankLines: false }
+};
+var state = JSON.parse(JSON.stringify(DEFAULTS));
+try {
+  var saved = JSON.parse(localStorage.getItem(STORE));
+  if (saved && Array.isArray(saved.configs)) state = saved;
+} catch (e) {}
+
+var $ = function (id) { return document.getElementById(id); };
+var combined = "";
+
+function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} }
+
+function copyText(text, btn) {
+  var label = btn.textContent;
+  function done() { btn.textContent = "Đã copy"; setTimeout(function () { btn.textContent = label; }, 1200); }
+  function fallback() {
+    var ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) {}
+    ta.remove();
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+  else fallback();
+}
+
+function renderResult() {
+  var r = processMessage($("raw").value, state.configs, state.options);
+  var box = $("res");
+  box.innerHTML = "";
+  r.items.forEach(function (it) {
+    var d = document.createElement("div");
+    d.className = "item";
+    d.innerHTML = '<div class="head"><span></span><button class="ghost">Copy</button></div><pre></pre>';
+    d.querySelector("span").textContent = it.key;
+    d.querySelector("pre").textContent = it.message;
+    d.querySelector("button").onclick = function (e) { copyText(it.message, e.target); };
+    box.appendChild(d);
+  });
+  function warn(t) { var w = document.createElement("div"); w.className = "warn"; w.textContent = t; box.appendChild(w); }
+  if ($("raw").value.trim()) {
+    if (!r.items.length) warn("Chưa tìm thấy key nào trong tin nhắn.");
+    else if (r.unmatched) warn("Phần không khớp key: " + r.unmatched);
+    if (r.items.length && r.missingKeys.length) warn("Không thấy key: " + r.missingKeys.join(", "));
+  }
+  combined = r.combinedMessage;
+}
+
+function renderConfig() {
+  var box = $("cfg");
+  box.innerHTML = "";
+  state.configs.forEach(function (c, i) {
+    var row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = '<div class="top"><input type="text" placeholder="Key" aria-label="Key"><button class="ghost">Xóa</button></div>' +
+      '<textarea rows="3" placeholder="Văn mẫu, có {{value}}" aria-label="Văn mẫu"></textarea>';
+    var inp = row.querySelector("input"), ta = row.querySelector("textarea");
+    inp.value = c.key; ta.value = c.template;
+    inp.oninput = function () { c.key = inp.value; save(); renderResult(); };
+    ta.oninput = function () { c.template = ta.value; save(); renderResult(); };
+    row.querySelector("button").onclick = function () { state.configs.splice(i, 1); save(); renderConfig(); renderResult(); };
+    box.appendChild(row);
+  });
+}
+
+$("add").onclick = function () { state.configs.push({ key: "", template: "{{value}}" }); save(); renderConfig(); };
+$("copyAll").onclick = function (e) { if (combined) copyText(combined, e.target); };
+
+$("optCase").checked = !!state.options.caseSensitive;
+$("optCollapse").checked = !!state.options.collapseBlankLines;
+$("optCase").onchange = function () { state.options.caseSensitive = this.checked; save(); renderResult(); };
+$("optCollapse").onchange = function () { state.options.collapseBlankLines = this.checked; save(); renderResult(); };
+
+$("export").onclick = function () {
+  var blob = new Blob([JSON.stringify({ version: 1, options: state.options, configs: state.configs }, null, 2)], { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "van-mau.json"; a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("import").onclick = function () { $("file").click(); };
+$("file").onchange = function () {
+  var f = this.files[0]; if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function () {
+    try {
+      var d = JSON.parse(rd.result);
+      if (!Array.isArray(d.configs)) throw new Error("Thiếu danh sách configs");
+      state.configs = d.configs.map(function (c) { return { key: String(c.key || ""), template: String(c.template || "{{value}}") }; });
+      if (d.options) state.options = Object.assign({}, state.options, d.options);
+      save(); renderConfig(); renderResult();
+      $("optCase").checked = !!state.options.caseSensitive;
+      $("optCollapse").checked = !!state.options.collapseBlankLines;
+    } catch (err) { alert("File JSON không hợp lệ: " + err.message); }
+  };
+  rd.readAsText(f);
+  this.value = "";
+};
+
+var timer;
+$("raw").oninput = function () { clearTimeout(timer); timer = setTimeout(renderResult, 150); };
+
+renderConfig();
+renderResult();
+
+</script>
+<script>
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("service-worker.js").catch(function () {});
+  });
+}
+</script>
+</body>
+</html>
