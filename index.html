@@ -9,7 +9,7 @@
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Ghép văn mẫu">
+  <meta name="apple-mobile-web-app-title" content="Văn mẫu">
   <style>
 :root{
   --bg:#f3f4f6; --card:#fff; --text:#1f2430; --muted:#667085;
@@ -67,12 +67,13 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
 
       <section class="panel">
         <h2>Văn mẫu</h2>
-        <p class="hint">Dùng <code>{{value}}</code> ở chỗ cần điền số liệu.</p>
+        <p class="hint">Dùng <code>{{value}}</code> (cả khối số liệu) hoặc <code>{{1}}</code>, <code>{{2}}</code>... (dòng số liệu thứ 1, 2...). <code>{{ngay}}</code> = hôm nay; <code>{{ngay - 1}}</code> = hôm qua.</p>
         <div id="cfg"></div>
         <div class="bar">
           <button class="ghost" id="add">Thêm key</button>
           <button class="ghost" id="export">Xuất JSON</button>
           <button class="ghost" id="import">Nhập JSON</button>
+          <button class="ghost" id="reset">Khôi phục từ templates.js</button>
           <input type="file" id="file" accept=".json,application/json" hidden>
         </div>
       </section>
@@ -84,9 +85,30 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
       <div class="bar"><button id="copyAll">Copy tất cả</button></div>
     </section>
   </main>
+  <script src="templates.js"></script>
   <script>
 /* Lõi xử lý: không phụ thuộc giao diện, có thể dùng lại cho bot/CLI */
 (function (root) {
+  var today = function (offset) {
+    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    if (offset) d.setDate(d.getDate() + offset);
+    return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + d.getFullYear();
+  };
+  // {{value}} = cả khối số liệu; {{1}}, {{2}}... = dòng thứ 1, 2... của số liệu; {{ngay}} = hôm nay
+  var fill = function (tpl, v) {
+    var lines = v.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+    return tpl.replace(/\{\{\s*(value|ngay(?:\s*[+-]\s*\d+)?|\d+)\s*\}\}/gi, function (all, name) {
+      name = name.toLowerCase();
+      if (name === "value") return v;
+      if (name.indexOf("ngay") === 0) {
+        var offsetMatch = name.match(/^ngay\s*([+-])\s*(\d+)$/);
+        var offset = offsetMatch ? Number(offsetMatch[2]) * (offsetMatch[1] === "-" ? -1 : 1) : 0;
+        return today(offset);
+      }
+      var line = lines[+name - 1];
+      return line == null ? "..." : line;
+    });
+  };
   var esc = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); };
 
   // configs: [{key, template}]  options: {caseSensitive, collapseBlankLines, separator}
@@ -127,7 +149,7 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
       return {
         key: cfg.key,
         value: v,
-        message: cfg.template.replace(/\{\{\s*value\s*\}\}/g, function () { return v; })
+        message: fill(cfg.template, v)
       };
     });
 
@@ -146,21 +168,22 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
   if (typeof module !== "undefined") module.exports = { processMessage: processMessage };
 })(typeof window !== "undefined" ? window : globalThis);
 
-</script>
+  </script>
   <script>
 /* Giao diện: nối lõi xử lý với trang web */
-var STORE = "ghep-van-mau-v1";
-var DEFAULTS = {
-  configs: [
-    { key: "1.A", template: "Số liệu abc là:\n{{value}}" },
-    { key: "2.B", template: "Báo cáo 2.B:\n{{value}}" }
-  ],
-  options: { caseSensitive: false, collapseBlankLines: false }
-};
-var state = JSON.parse(JSON.stringify(DEFAULTS));
+var STORE = "ghep-van-mau-v3";
+var FILE = window.TEMPLATES || { version: 0, options: {}, configs: [{ key: "1.A", template: "{{value}}" }] };
+function fromFile() {
+  return {
+    fileVersion: FILE.version,
+    configs: (FILE.configs || []).map(function (c) { return { key: String(c.key || ""), template: String(c.template || "{{value}}"), auto: !!c.auto }; }),
+    options: Object.assign({ caseSensitive: false, collapseBlankLines: false }, FILE.options || {})
+  };
+}
+var state = fromFile();
 try {
   var saved = JSON.parse(localStorage.getItem(STORE));
-  if (saved && Array.isArray(saved.configs)) state = saved;
+  if (saved && Array.isArray(saved.configs) && saved.fileVersion === FILE.version) state = saved;
 } catch (e) {}
 
 var $ = function (id) { return document.getElementById(id); };
@@ -198,7 +221,9 @@ function renderResult() {
   if ($("raw").value.trim()) {
     if (!r.items.length) warn("Chưa tìm thấy key nào trong tin nhắn.");
     else if (r.unmatched) warn("Phần không khớp key: " + r.unmatched);
-    if (r.items.length && r.missingKeys.length) warn("Không thấy key: " + r.missingKeys.join(", "));
+    var autoKeys = state.configs.filter(function (c) { return c.auto; }).map(function (c) { return c.key.toLowerCase(); });
+    var miss = r.missingKeys.filter(function (k) { return autoKeys.indexOf(k.toLowerCase()) < 0; });
+    if (r.items.length && miss.length) warn("Không thấy key: " + miss.join(", "));
   }
   combined = r.combinedMessage;
 }
@@ -206,11 +231,13 @@ function renderResult() {
 function renderConfig() {
   var box = $("cfg");
   box.innerHTML = "";
+  var autoCount = 0;
   state.configs.forEach(function (c, i) {
+    if (c.auto) { autoCount++; return; }
     var row = document.createElement("div");
     row.className = "row";
     row.innerHTML = '<div class="top"><input type="text" placeholder="Key" aria-label="Key"><button class="ghost">Xóa</button></div>' +
-      '<textarea rows="3" placeholder="Văn mẫu, có {{value}}" aria-label="Văn mẫu"></textarea>';
+      '<textarea rows="3" placeholder="Văn mẫu, có {{value}} hoặc {{1}}, {{2}}..." aria-label="Văn mẫu"></textarea>';
     var inp = row.querySelector("input"), ta = row.querySelector("textarea");
     inp.value = c.key; ta.value = c.template;
     inp.oninput = function () { c.key = inp.value; save(); renderResult(); };
@@ -218,6 +245,12 @@ function renderConfig() {
     row.querySelector("button").onclick = function () { state.configs.splice(i, 1); save(); renderConfig(); renderResult(); };
     box.appendChild(row);
   });
+  if (autoCount) {
+    var note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Còn " + autoCount + " key chưa đặt tên (ví dụ 1.A, 1.B...) dùng văn mẫu mặc định. Muốn đặt tên hoặc viết văn mẫu riêng thì sửa trong templates.js.";
+    box.appendChild(note);
+  }
 }
 
 $("add").onclick = function () { state.configs.push({ key: "", template: "{{value}}" }); save(); renderConfig(); };
@@ -229,7 +262,7 @@ $("optCase").onchange = function () { state.options.caseSensitive = this.checked
 $("optCollapse").onchange = function () { state.options.collapseBlankLines = this.checked; save(); renderResult(); };
 
 $("export").onclick = function () {
-  var blob = new Blob([JSON.stringify({ version: 1, options: state.options, configs: state.configs }, null, 2)], { type: "application/json" });
+  var blob = new Blob([JSON.stringify({ version: 1, options: state.options, configs: state.configs.filter(function (c) { return !c.auto; }) }, null, 2)], { type: "application/json" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = "van-mau.json"; a.click();
   URL.revokeObjectURL(a.href);
@@ -242,7 +275,9 @@ $("file").onchange = function () {
     try {
       var d = JSON.parse(rd.result);
       if (!Array.isArray(d.configs)) throw new Error("Thiếu danh sách configs");
-      state.configs = d.configs.map(function (c) { return { key: String(c.key || ""), template: String(c.template || "{{value}}") }; });
+      var imp = d.configs.map(function (c) { return { key: String(c.key || ""), template: String(c.template || "{{value}}") }; });
+      var have = imp.map(function (c) { return c.key.toLowerCase(); });
+      state.configs = imp.concat(fromFile().configs.filter(function (c) { return c.auto && have.indexOf(c.key.toLowerCase()) < 0; }));
       if (d.options) state.options = Object.assign({}, state.options, d.options);
       save(); renderConfig(); renderResult();
       $("optCase").checked = !!state.options.caseSensitive;
@@ -253,19 +288,26 @@ $("file").onchange = function () {
   this.value = "";
 };
 
+$("reset").onclick = function () {
+  if (!confirm("Bỏ các chỉnh sửa trên trang và nạp lại văn mẫu từ templates.js?")) return;
+  state = fromFile(); save(); renderConfig(); renderResult();
+  $("optCase").checked = !!state.options.caseSensitive;
+  $("optCollapse").checked = !!state.options.collapseBlankLines;
+};
+
 var timer;
 $("raw").oninput = function () { clearTimeout(timer); timer = setTimeout(renderResult, 150); };
 
 renderConfig();
 renderResult();
 
-</script>
-<script>
+  </script>
+  <script>
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("service-worker.js").catch(function () {});
   });
 }
-</script>
+  </script>
 </body>
 </html>
