@@ -86,7 +86,7 @@ Thống kê số liệu điều tra dân số 2 Phường, xã:
 
 
 mau("1.D", `
-Đồng bộ A11 (ngày {{ngay}}):
+Đồng bộ C12 (ngày {{ngay}}):
 - Chờ xử lý : {{1}}
 - Thành công: {{2}}
 - Lỗi xử lý: {{3}}
