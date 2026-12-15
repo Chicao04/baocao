@@ -45,14 +45,42 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
 .item .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--muted);font-size:13px}
 .item pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
 .warn{color:var(--warn);font-size:13px;margin:4px 0}
+.lock-screen{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:16px;background:var(--bg)}
+.lock-card{width:min(100%,400px);padding:24px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.lock-card h1{margin-bottom:8px}
+.lock-card p{color:var(--muted)}
+.lock-card label{display:block;margin:12px 0 4px}
+.lock-card input[type=password]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+.lock-card button{width:100%;margin-top:14px}
+.pin-error:empty{display:none}
+#app{display:none}
+body.unlocked #app{display:block}
+body.unlocked .lock-screen{display:none}
 
 </style>
 </head>
 <body>
-  <main class="wrap">
+  <div id="pinLock" class="lock-screen">
+    <section class="lock-card" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+      <h1 id="pinTitle">Khóa truy cập</h1>
+      <p id="pinHint">Lần đầu sử dụng, hãy tạo PIN từ 4 đến 12 chữ số. PIN chỉ lưu trên thiết bị này.</p>
+      <form id="pinForm">
+        <label for="pinInput">Mã PIN</label>
+        <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]{4,12}" minlength="4" maxlength="12" autocomplete="new-password" required>
+        <div id="pinConfirmWrap">
+          <label for="pinConfirm">Nhập lại mã PIN</label>
+          <input id="pinConfirm" type="password" inputmode="numeric" pattern="[0-9]{4,12}" minlength="4" maxlength="12" autocomplete="new-password">
+        </div>
+        <button id="pinSubmit" type="submit">Tạo PIN và mở trang</button>
+        <p id="pinError" class="pin-error" role="alert" aria-live="polite"></p>
+      </form>
+      <p class="hint">PIN lưu cục bộ; nếu quên, xóa dữ liệu trang web để đặt lại. Đây là lớp khóa cơ bản, không thay thế xác thực máy chủ.</p>
+    </section>
+  </div>
+  <main id="app" class="wrap" aria-hidden="true">
     <header>
-      <h1>Ghép văn mẫu theo key</h1>
-      <p class="sub">Dán tin nhắn có các key như 1.A, 2.B. Số liệu sau mỗi key sẽ được điền vào văn mẫu tương ứng.</p>
+      <h1>Ghép văn mẫu theo key Version 9.0</h1>
+      <p class="sub">Dán tin nhắn có key như 1.A (chấp nhận cả 1. A). Khoảng trắng trong số được bỏ và hàng nghìn tự ngăn bằng dấu chấm.</p>
     </header>
 
     <div class="grid">
@@ -85,6 +113,128 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
       <div class="bar"><button id="copyAll">Copy tất cả</button></div>
     </section>
   </main>
+  <script>
+(function () {
+  var PIN_STORE = "ghep-van-mau-pin-v1";
+  var PIN_SESSION = "ghep-van-mau-unlocked-v1";
+  var app = document.getElementById("app");
+  var form = document.getElementById("pinForm");
+  var pinInput = document.getElementById("pinInput");
+  var confirmWrap = document.getElementById("pinConfirmWrap");
+  var confirmInput = document.getElementById("pinConfirm");
+  var submit = document.getElementById("pinSubmit");
+  var title = document.getElementById("pinTitle");
+  var hint = document.getElementById("pinHint");
+  var error = document.getElementById("pinError");
+  var config = null;
+  var setup = false;
+  var failed = false;
+
+  function showError(message) {
+    error.textContent = message;
+  }
+  function fail(message) {
+    failed = true;
+    submit.disabled = true;
+    showError(message);
+  }
+  function openApp() {
+    document.body.classList.add("unlocked");
+    app.setAttribute("aria-hidden", "false");
+  }
+  function hashPin(pin, salt) {
+    var bytes = new TextEncoder().encode(salt + ":" + pin);
+    return window.crypto.subtle.digest("SHA-256", bytes).then(function (result) {
+      var values = new Uint8Array(result), hash = "";
+      for (var i = 0; i < values.length; i++) hash += values[i].toString(16).padStart(2, "0");
+      return hash;
+    });
+  }
+  function makeSalt() {
+    var values = window.crypto.getRandomValues(new Uint8Array(16)), salt = "";
+    for (var i = 0; i < values.length; i++) salt += values[i].toString(16).padStart(2, "0");
+    return salt;
+  }
+
+  try {
+    var saved = localStorage.getItem(PIN_STORE);
+    if (saved === null) {
+      setup = true;
+    } else {
+      config = JSON.parse(saved);
+      if (!config || typeof config.salt !== "string" || typeof config.hash !== "string") {
+        throw new Error("Cấu hình PIN không hợp lệ.");
+      }
+      setup = false;
+    }
+  } catch (e) {
+    fail("Không thể đọc cài đặt PIN: " + e.message);
+  }
+
+  if (!failed) {
+    try {
+      if (sessionStorage.getItem(PIN_SESSION) === "1") {
+        openApp();
+        return;
+      }
+    } catch (e) {
+      fail("Không thể tạo phiên PIN trên trình duyệt: " + e.message);
+    }
+  }
+
+  if (setup) {
+    confirmInput.required = true;
+  } else {
+    title.textContent = "Mở khóa";
+    hint.textContent = "Nhập mã PIN đã tạo trên thiết bị này để tiếp tục.";
+    confirmWrap.hidden = true;
+    pinInput.autocomplete = "current-password";
+    submit.textContent = "Mở khóa";
+  }
+
+  if (!window.crypto || !window.crypto.subtle || !window.crypto.getRandomValues || !window.TextEncoder) {
+    fail("Trình duyệt không hỗ trợ xác thực PIN. Hãy mở ứng dụng bằng kết nối HTTPS hoặc trình duyệt mới hơn.");
+  }
+  if (!failed) pinInput.focus();
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (failed) return;
+    showError("");
+    var pin = pinInput.value;
+    if (!/^\d{4,12}$/.test(pin)) {
+      showError("PIN phải gồm từ 4 đến 12 chữ số.");
+      pinInput.focus();
+      return;
+    }
+    if (setup && pin !== confirmInput.value) {
+      showError("Hai mã PIN chưa khớp.");
+      confirmInput.focus();
+      return;
+    }
+
+    submit.disabled = true;
+    var salt = setup ? makeSalt() : config.salt;
+    hashPin(pin, salt).then(function (hash) {
+      if (setup) {
+        config = { salt: salt, hash: hash };
+        localStorage.setItem(PIN_STORE, JSON.stringify(config));
+      } else if (hash !== config.hash) {
+        showError("Mã PIN không đúng.");
+        pinInput.value = "";
+        pinInput.focus();
+        return;
+      }
+      sessionStorage.setItem(PIN_SESSION, "1");
+      openApp();
+    }).catch(function (e) {
+      showError("Không thể hoàn tất thao tác PIN: " + e.message);
+    }).then(function () {
+      if (!failed) submit.disabled = false;
+    });
+  });
+})();
+  </script>
   <script src="templates.js"></script>
   <script>
 /* Lõi xử lý: không phụ thuộc giao diện, có thể dùng lại cho bot/CLI */
@@ -110,12 +260,29 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
     });
   };
   var esc = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); };
+  var groupThousands = function (digits) {
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  };
+  var normalizeNumbers = function (value) {
+    return value.replace(/\d+(?:(?:[ \t]*[.,][ \t]*|[ \t]+)\d+)*/g, function (token, offset, source) {
+      if (source.charAt(offset - 1) === "/" || source.charAt(offset + token.length) === "/") return token;
+      var compact = token.replace(/[ \t]/g, "");
+      var digits = compact.replace(/[.,]/g, "");
+      if (compact.indexOf(",") >= 0) return groupThousands(digits);
+      var groups = compact.split(".");
+      if (groups.length === 1) return groupThousands(digits);
+      if (groups.slice(1).every(function (group) { return group.length === 3; })) {
+        return groupThousands(digits);
+      }
+      return compact;
+    });
+  };
 
   // configs: [{key, template}]  options: {caseSensitive, collapseBlankLines, separator}
   function processMessage(raw, configs, options) {
     options = options || {};
     var sep = options.separator == null ? "\n\n" : options.separator;
-    var text = String(raw || "").replace(/\r\n?/g, "\n");
+    var text = String(raw || "").replace(/\r\n?/g, "\n").replace(/(\d)\s*\.\s*([A-Za-z])/g, "$1.$2");
     var list = configs
       .filter(function (c) { return c.key && c.key.trim(); })
       .sort(function (a, b) { return b.key.length - a.key.length; });
@@ -145,6 +312,7 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--l
       var v = text.slice(t.end, i + 1 < tokens.length ? tokens[i + 1].start : text.length);
       v = v.replace(/^[ \t]*[:：\-–][ \t]*/, "").trim();
       v = v.split("\n").map(function (l) { return l.trimEnd(); }).join("\n");
+      v = normalizeNumbers(v);
       if (options.collapseBlankLines) v = v.replace(/\n{2,}/g, "\n");
       return {
         key: cfg.key,

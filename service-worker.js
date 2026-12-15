@@ -1,5 +1,5 @@
 // Đổi số phiên bản mỗi khi sửa code để điện thoại tải bản mới
-var CACHE = "ghep-van-mau-v7";
+var CACHE = "ghep-van-mau-v10";
 var FILES = ["./", "./index.html", "./templates.js", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
