@@ -24,7 +24,7 @@
   var configs = [], seen = {};   // (không sửa)
 
   /* ===================== A. CÀI ĐẶT CHUNG ===================== */
-  var VERSION = 7;
+  var VERSION = 9;
 
   var SO_NHOM = 6;               // các nhóm số: 1, 2, ... 6
   var CHU_CAI = "ABCDEFGHIJ";    // các chữ cái mỗi nhóm: A..J  => 1.A ... 6.J
@@ -97,10 +97,10 @@ mau("1.D", `
 
 mau("1.E", `
 Thưký: Số liệu đồng bộ V03:
-{{ngay - 1}} A08           {{1}}
-{{ngay - 1}} C08           {{2}}
-{{ngay}}: A08           {{3}}
-{{ngay}}: C08           {{4}}
+{{ngay - 1}}            {{1}}
+{{ngay - 1}}  {{2}}
+{{ngay}}:            {{3}}
+{{ngay}}:  {{4}}
 `);
 
 

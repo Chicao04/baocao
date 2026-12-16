@@ -264,18 +264,22 @@ body.unlocked .lock-screen{display:none}
     return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   };
   var normalizeNumbers = function (value) {
-    return value.replace(/\d+(?:(?:[ \t]*[.,][ \t]*|[ \t]+)\d+)*/g, function (token, offset, source) {
-      if (source.charAt(offset - 1) === "/" || source.charAt(offset + token.length) === "/") return token;
-      var compact = token.replace(/[ \t]/g, "");
-      var digits = compact.replace(/[.,]/g, "");
-      if (compact.indexOf(",") >= 0) return groupThousands(digits);
-      var groups = compact.split(".");
-      if (groups.length === 1) return groupThousands(digits);
-      if (groups.slice(1).every(function (group) { return group.length === 3; })) {
-        return groupThousands(digits);
-      }
-      return compact;
-    });
+    return value.split("\n").map(function (line) {
+      var codeValue = line.match(/^(\s*[A-Za-z]+\d+\s+)(.*)$/);
+      if (codeValue) return codeValue[1] + normalizeNumbers(codeValue[2]);
+      return line.replace(/\d+(?:(?:[ \t]*[.,][ \t]*|[ \t]+)\d+)*/g, function (token, offset, source) {
+        if (source.charAt(offset - 1) === "/" || source.charAt(offset + token.length) === "/") return token;
+        var compact = token.replace(/[ \t]/g, "");
+        var digits = compact.replace(/[.,]/g, "");
+        if (compact.indexOf(",") >= 0) return groupThousands(digits);
+        var groups = compact.split(".");
+        if (groups.length === 1) return groupThousands(digits);
+        if (groups.slice(1).every(function (group) { return group.length === 3; })) {
+          return groupThousands(digits);
+        }
+        return compact;
+      });
+    }).join("\n");
   };
 
   // configs: [{key, template}]  options: {caseSensitive, collapseBlankLines, separator}
